@@ -1,3 +1,4 @@
+import { remainingHistory, confirmedCopy, validateSnapshot } from "./ledger.js?v=20260612c";
 import {
   WEEKDAYS,
   resolveConfig,
@@ -23,12 +24,12 @@ import {
   aggregateByBranch,
   aggregateByElement,
   aggregateByRatingTier,
-  buildPastSeedEntries,
+  SEED_MIGRATION_MARKER,
   entriesIncludeMigratedSeed,
   resetLiveHistory,
   SEED_MONTHLY_ENTRIES,
   KYUSEI_NAMES
-} from "./kanshi-data.js?v=20260612b";
+} from "./kanshi-data.js?v=20260612c";
 
 const USER_CONFIG = window.SLOT_APP_CONFIG || {};
 const CONFIG = resolveConfig(USER_CONFIG);
@@ -140,7 +141,6 @@ const refs = {
   nextMonthButton: document.getElementById("nextMonthButton"),
   rangeChipText: document.getElementById("rangeChipText"),
   summaryTitle: document.getElementById("summaryTitle"),
-  summaryKicker: document.getElementById("summaryKicker"),
   formFab: document.getElementById("formFab"),
   quickInputPopover: document.getElementById("quickInputPopover"),
   exportReportButton: document.getElementById("exportReportButton"),
@@ -161,6 +161,10 @@ document.addEventListener("DOMContentLoaded", () => {
   updateFormPreview();
   render();
   wireEvents();
+  document.querySelectorAll(".shortcuts a").forEach(link => link.addEventListener("click", () => {
+    const target = document.querySelector(link.hash);
+    if (target instanceof HTMLDetailsElement) target.open = true;
+  }));
   hydrateRemoteDashboard();
   startAutoSync();
   registerServiceWorker();
@@ -452,6 +456,7 @@ function wireEvents() {
     cycleTheme();
   });
 
+  document.getElementById("backupButton").addEventListener("click", () => exportEntriesToJson(true));
   refs.exportJsonButton?.addEventListener("click", () => {
     exportEntriesToJson();
   });
@@ -466,27 +471,6 @@ function wireEvents() {
     if (file) importEntriesFromJson(file);
     if (input) input.value = "";
   });
-
-  // Compress the hero once the user scrolls past a small threshold so more
-  // calendar is visible. Uses rAF throttling to keep scroll cheap.
-  const hero = document.querySelector(".hero");
-  if (hero) {
-    let raf = 0;
-    const update = () => {
-      raf = 0;
-      const scrolled = window.scrollY > 120;
-      hero.classList.toggle("is-compact", scrolled);
-    };
-    window.addEventListener(
-      "scroll",
-      () => {
-        if (raf) return;
-        raf = window.requestAnimationFrame(update);
-      },
-      { passive: true }
-    );
-    update();
-  }
 
   refs.calendarJumpInput?.addEventListener("change", (event) => {
     const value = event.target.value;
@@ -514,6 +498,16 @@ function wireEvents() {
     exportMonthlyReportImage();
   });
 
+  if (refs.formFab && "IntersectionObserver" in window) {
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        entry.target.toggleAttribute("data-visible", entry.isIntersecting);
+      }
+      refs.formFab.hidden = Boolean(document.querySelector(".hero[data-visible], #record[data-visible]"));
+    });
+    observer.observe(document.querySelector(".hero"));
+    observer.observe(document.getElementById("record"));
+  }
   refs.formFab?.addEventListener("click", () => {
     if (refs.resultForm && refs.resultForm.scrollIntoView) {
       refs.resultForm.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -976,28 +970,33 @@ function getScopeLabel(scope) {
   }[scope] || "全件";
 }
 
-function exportEntriesToJson() {
+function exportEntriesToJson(backup = false) {
+  const status = document.getElementById("backupStatus");
   try {
     const { scope, entries } = getScopedExportEntries();
-    const payload = {
-      exportedAt: new Date().toISOString(),
-      version: 1,
-      scope,
-      entries
-    };
+    const exportedAt = new Date().toISOString();
+    const payload = backup ? {
+      exportedAt, version: 1,
+      sheet: state.remoteEntries,
+      local: state.localEntries,
+      hiddenKeys: [...state.deletedEntryKeys],
+      history: SEED_MONTHLY_ENTRIES
+    } : { exportedAt, version: 1, scope, entries };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     const now = new Date();
     const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
     link.href = url;
-    link.download = `slot-kanshi-${scope}-${stamp}.json`;
+    link.download = `slot-kanshi-${backup ? "backup" : scope}-${stamp}.json`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
+    if (backup) { status.textContent = "ファイルの保存を開始しました。"; return; }
     setLogToolStatus(`${getScopeLabel(scope)}でエクスポート (${entries.length}件)。`, "success");
   } catch (error) {
+    if (backup) { status.textContent = "保存できませんでした。"; return; }
     setLogToolStatus("エクスポートに失敗しました。", "warn");
   }
 }
@@ -1348,15 +1347,18 @@ function getSeedRecords() {
   return buildBaseRecords();
 }
 
+function getRemainingHistory() {
+  return remainingHistory(SEED_MONTHLY_ENTRIES, getSanitizedSourceEntries().entries, SEED_MIGRATION_MARKER);
+}
+
 function getComputedRecords() {
   const { entries } = getDedupedAggregateEntries();
-  // シートに「過去実績移行」行があるときは、焼き込みの avg/days は使わず
-  // エントリ全量 (移行分 + 通常入力分) から実績を再構成する (二重計上の防止)。
-  // シート未同期 (移行行が見えない) ときは従来どおり焼き込み実績にフォールバック。
-  const base = entriesIncludeMigratedSeed(entries)
-    ? resetLiveHistory(getSeedRecords())
-    : getSeedRecords();
-  return applyEntriesToRecords(base, entries);
+  if (!entriesIncludeMigratedSeed(getSanitizedSourceEntries().entries)) {
+    return applyEntriesToRecords(getSeedRecords(), entries);
+  }
+  const history = Object.entries(getRemainingHistory()).flatMap(([kanshi, values]) =>
+    values.map(profit => ({ kanshi, profit })));
+  return applyEntriesToRecords(resetLiveHistory(getSeedRecords()), [...history, ...entries]);
 }
 
 function getAllEntries() {
@@ -1524,9 +1526,9 @@ function getSummary(months) {
 function getSyncLabel() {
   const pendingCount = getVisibleLocalEntries().filter((e) => e.pendingSync).length;
   const pendingSuffix = pendingCount > 0 ? ` / 保留${pendingCount}件` : "";
-  if (state.sync.mode === "online") return `Google Sheets 同期中${pendingSuffix}`;
+  if (state.sync.mode === "online") return `同期済み${pendingSuffix}`;
   if (state.sync.mode === "loading") return `Sheets 接続中${pendingSuffix}`;
-  if (state.sync.mode === "error") return `同期失敗${pendingSuffix}`;
+  if (state.sync.mode === "error") return `同期失敗${state.remoteEntries.length ? "・前回分を表示" : ""}${pendingSuffix}`;
   return `同期未設定${pendingSuffix}`;
 }
 
@@ -1538,6 +1540,9 @@ function render() {
   const upcomingDays = getUpcomingDays(months);
 
   refs.syncBadgeText.textContent = getSyncLabel();
+  const today = buildDayInfo(getTodayDateKey(), records, getActiveConfig());
+  document.getElementById("todayPillar").textContent =
+    `${today.month}/${today.day}（${WEEKDAYS[today.weekday]}） ${today.kanshi}　${today.rating.label} ${today.rating.text}`;
   renderRangeChip(months);
   renderSummary(summary);
   renderPerformance();
@@ -1584,15 +1589,15 @@ function renderPerformance() {
   const winRate = progress.days > 0 ? Math.round((progress.wins / progress.days) * 100) : null;
 
   refs.performancePanel.innerHTML = `
-    <div class="performance-card performance-streak ${streakTone}">
-      <span class="performance-label">現在のストリーク</span>
-      <strong class="performance-value">${streakLabel}</strong>
-      <span class="performance-note">直近の記録順で計算</span>
-    </div>
     <div class="performance-card performance-month">
       <span class="performance-label">今月 (${progress.monthPrefix.replace("-", "/")})</span>
       <strong class="performance-value ${totalClass}">${formatYen(progress.total)}</strong>
       <span class="performance-note">${progress.days}日 / 勝率 ${winRate === null ? "—" : `${winRate}%`}</span>
+    </div>
+    <div class="performance-card performance-streak ${streakTone}">
+      <span class="performance-label">直近の成績</span>
+      <strong class="performance-value">${streakLabel}</strong>
+      <span class="performance-note">直近の記録順で計算</span>
     </div>
     <div class="performance-card performance-goal ${goalTone}">
       <div class="performance-goal-head">
@@ -1799,26 +1804,7 @@ function getDedupedAggregateEntries() {
 }
 
 function getAggregateEntriesMap() {
-  // 過去実績がシートへ移行済みならエントリ全量がそのまま全履歴。
-  // 未移行なら焼き込みのベース履歴 + 追加入力の合算で扱う。
-  const { entries } = getDedupedAggregateEntries();
-  return buildEntriesMap(entriesIncludeMigratedSeed(entries) ? {} : SEED_MONTHLY_ENTRIES, entries);
-}
-
-// 九星/曜日/日付別の集計用に、SEED_MONTHLY_ENTRIES の各値へ
-// 「最近の過去出現日」を割り当てた合成エントリを足す。
-// 既に実エントリがある (kanshi, dateKey) は除外して二重計上を防ぐ。
-function mergeWithPastSeedEntries(realEntries = []) {
-  // 移行済みなら realEntries に過去実績 (日付つき) が既に含まれている。
-  if (entriesIncludeMigratedSeed(realEntries)) return [...realEntries];
-  const referenceDateKey = getTodayDateKey();
-  const exclude = new Set();
-  for (const entry of realEntries) {
-    const dateKey = normalizeTargetDate(entry?.targetDate);
-    if (entry?.kanshi && dateKey) exclude.add(`${entry.kanshi}|${dateKey}`);
-  }
-  const synthetic = buildPastSeedEntries(SEED_MONTHLY_ENTRIES, referenceDateKey, CONFIG, exclude);
-  return [...realEntries, ...synthetic];
+  return buildEntriesMap(getRemainingHistory(), getDedupedAggregateEntries().entries);
 }
 
 // 過去成績から「カレンダー月ごとの得意/苦手」を算出する。
@@ -1874,16 +1860,12 @@ function renderAggregates(records) {
 
   const entriesMap = getAggregateEntriesMap();
   const { entries } = getDedupedAggregateEntries();
-  // 過去履歴 (SEED_MONTHLY_ENTRIES) は日付を持たないので、
-  // 各干支の最近の過去出現日を割り当てた合成エントリを足して、
-  // 九星/曜日/日付別の集計にも過去サンプルが乗るようにする。
   const stemRows = aggregateByStem(entriesMap);
   const branchRows = aggregateByBranch(entriesMap);
   const elementRows = aggregateByElement(stemRows, branchRows);
-  const calendarEntries = mergeWithPastSeedEntries(entries);
-  const kyuseiRows = aggregateEntriesByKyusei(calendarEntries);
-  const weekdayRows = aggregateEntriesByWeekday(calendarEntries);
-  const dayOfMonthRows = aggregateEntriesByDayOfMonth(calendarEntries);
+  const kyuseiRows = aggregateEntriesByKyusei(entries);
+  const weekdayRows = aggregateEntriesByWeekday(entries);
+  const dayOfMonthRows = aggregateEntriesByDayOfMonth(entries);
   const ratingRows = aggregateByRatingTier(records);
 
   if (refs.stemTable) {
@@ -2057,19 +2039,9 @@ function aggregateEntriesByDayOfMonth(entries = []) {
 }
 
 function computeLifetimeStats() {
-  const profits = [];
+  const profits = Object.values(getRemainingHistory()).flat().map(Number).filter(Number.isFinite);
+  const historyCount = profits.length;
   const { entries } = getDedupedAggregateEntries();
-  // 元シートの過去履歴は、シートへ移行済みなら entries に含まれている。
-  // 未移行のときだけ焼き込み (SEED_MONTHLY_ENTRIES) を算入する。
-  if (!entriesIncludeMigratedSeed(entries)) {
-    for (const values of Object.values(SEED_MONTHLY_ENTRIES)) {
-      if (!Array.isArray(values)) continue;
-      for (const value of values) {
-        const profit = Number(value);
-        if (Number.isFinite(profit)) profits.push(profit);
-      }
-    }
-  }
   for (const entry of entries) {
     const profit = Number(entry?.profit);
     if (Number.isFinite(profit)) profits.push(profit);
@@ -2091,7 +2063,7 @@ function computeLifetimeStats() {
   }
   const avgDaily = days > 0 ? Math.round(total / days) : 0;
   const winRate = days > 0 ? Math.round((wins / days) * 100) : null;
-  return { days, total, wins, losses, avgDaily, winRate, best, worst };
+  return { days, total, wins, losses, avgDaily, winRate, best, worst, historyCount, datedDays: entries.length };
 }
 
 function buildStemBranchTable(rows, headerLabel) {
@@ -2245,8 +2217,7 @@ function renderRangeChip(months) {
     ? first.label
     : `${first.label} - ${last.year}年${last.month}月`;
   if (refs.rangeChipText) refs.rangeChipText.textContent = rangeText;
-  if (refs.summaryKicker) refs.summaryKicker.textContent = `${months.length} Months`;
-  if (refs.summaryTitle) refs.summaryTitle.textContent = `${months.length}か月サマリー`;
+  if (refs.summaryTitle) refs.summaryTitle.textContent = `${months.length}か月の評価分布`;
 }
 
 function renderSummary(summary) {
@@ -2259,7 +2230,15 @@ function renderSummary(summary) {
     buildSummaryCard("× 見送り", summary.avoid, `実績 ${summary.avoidSamples}日 / スコア3未満`, "is-avoid"),
     buildSummaryCard("九星追い風", summary.kyuseiGood, "+補正の日", "is-kyusei-good"),
     buildSummaryCard("九星注意", summary.kyuseiBad, "-補正の日", "is-kyusei-caution")
-  ].join("") + renderLifetimeCards(summary.lifetime);
+  ].join("");
+  const stats = summary.lifetime;
+  document.getElementById("balances").innerHTML = renderLifetimeCards(stats);
+  const remote = getVisibleRemoteEntries().length;
+  const local = getVisibleLocalEntries().length;
+  const excluded = remote + local - getAllEntries().length;
+  document.getElementById("sources").textContent =
+    `シート ${remote}件 ＋ 端末 ${local}件 → ${stats.datedDays}日分（重複など ${excluded}件を除外）｜ 日付不明の過去実績 ${stats.historyCount}件`;
+
 }
 
 function renderLifetimeCards(lifetime) {
@@ -2273,10 +2252,10 @@ function renderLifetimeCards(lifetime) {
     : lifetime.winRate <= 45 ? "is-profit-minus"
     : "is-neutral";
   return [
-    buildSummaryCard("全期間 記録日数", `${lifetime.days}日`, `勝${lifetime.wins} / 負${lifetime.losses}`, "is-neutral"),
-    buildSummaryCard("全期間 累計", formatYen(lifetime.total), "シート履歴 + 追加記録", totalTone),
-    buildSummaryCard("全期間 平均日次", formatYen(lifetime.avgDaily), "日あたり収支", avgTone),
-    buildSummaryCard("全期間 勝率", lifetime.winRate === null ? "—" : `${lifetime.winRate}%`, `ベスト ${lifetime.best === null ? "—" : formatYen(lifetime.best)}`, winTone)
+    buildSummaryCard("累計収支", formatYen(lifetime.total), "過去実績を含む", totalTone),
+    buildSummaryCard("記録日数", `${lifetime.days}日`, `勝${lifetime.wins} / 負${lifetime.losses}`, "is-neutral"),
+    buildSummaryCard("平均収支", formatYen(lifetime.avgDaily), "日あたり収支", avgTone),
+    buildSummaryCard("勝率", lifetime.winRate === null ? "—" : `${lifetime.winRate}%`, `ベスト ${lifetime.best === null ? "—" : formatYen(lifetime.best)}`, winTone)
   ].join("");
 }
 
@@ -3421,6 +3400,7 @@ async function hydrateRemoteDashboard(forceMessage = false) {
       throw new Error(payload.error || "dashboard fetch failed");
     }
 
+    validateSnapshot(payload.entries, state.remoteEntries);
     state.remoteRecords = buildRecordsFromPayload(payload.records || {});
     state.remoteEntries = Array.isArray(payload.entries) ? payload.entries : [];
     persistRemoteCache(payload.records || {}, state.remoteEntries);
@@ -3651,6 +3631,7 @@ async function postResultMutation(action, bodyPayload = {}) {
     throw new Error("result not found");
   }
 
+  validateSnapshot(payload.entries, state.remoteEntries, action === "deleteResult" && state.remoteEntries.length === 1);
   state.remoteRecords = buildRecordsFromPayload(payload.records || {});
   state.remoteEntries = Array.isArray(payload.entries) ? payload.entries : [];
   persistRemoteCache(payload.records || {}, state.remoteEntries);
@@ -3661,31 +3642,33 @@ async function postResultMutation(action, bodyPayload = {}) {
   return payload;
 }
 
-// Retries any localEntries marked pendingSync. Entries that successfully
-// appear in remoteEntries (by id or by date+profit) are removed from the
-// local list to avoid duplicates. Safe to call repeatedly.
-async function drainPendingSyncQueue() {
-  if (!CONFIG.syncEndpoint) return;
-  if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+// Only one retry loop may own the queue, even on simultaneous focus and online events.
+let retryTask;
+function drainPendingSyncQueue() {
+  if (!retryTask) retryTask = retryPendingEntries().finally(() => { retryTask = null; });
+  return retryTask;
+}
+
+async function retryPendingEntries() {
+  if (!CONFIG.syncEndpoint || navigator.onLine === false) return;
   const pending = state.localEntries.filter((e) => e.pendingSync);
   if (!pending.length) return;
   let changed = false;
   for (const entry of pending) {
     try {
-      await postEntryToSheets(entry);
-      entry.pendingSync = false;
-      changed = true;
-      // If the server echoed the same entry (by id or matching date), drop
-      // the local copy so we don't double-count.
-      const matched = state.remoteEntries.some((r) => {
-        if (r?.id && entry.id && r.id === entry.id) return true;
-        const sameDate = normalizeTargetDate(r?.targetDate) === normalizeTargetDate(entry.targetDate);
-        const sameProfit = Number(r?.profit) === Number(entry.profit);
-        return sameDate && sameProfit;
-      });
-      if (matched) {
-        state.localEntries = state.localEntries.filter((e) => e.id !== entry.id);
+      if (!state.localEntries.includes(entry)) continue;
+      const confirmed = () => state.remoteEntries.some(remote => confirmedCopy(entry, remote));
+      if (!confirmed()) {
+        // A legacy server may have assigned a different ID. Keep ambiguous
+        // copies locally without automatically appending another sheet row.
+        if (state.remoteEntries.some(row => (row.id && row.id === entry.id) ||
+          (normalizeTargetDate(row.targetDate) === normalizeTargetDate(entry.targetDate) &&
+            Number(row.profit) === Number(entry.profit)))) continue;
+        await postEntryToSheets(entry);
       }
+      if (!confirmed()) continue;
+      state.localEntries = state.localEntries.filter(item => item !== entry);
+      changed = true;
     } catch (error) {
       // Leave it pending for the next retry; stop so we don't hammer the endpoint.
       break;

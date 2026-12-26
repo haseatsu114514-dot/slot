@@ -7,7 +7,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Zen+Old+Mincho:wght@500;700;900&family=Zen+Kaku+Gothic+New:wght@400;500;700;900&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="./styles.css?v=20260612b">
+    <link rel="stylesheet" href="./styles.css?v=20260612c">
     <link rel="manifest" href="./manifest.webmanifest">
     <meta name="theme-color" content="#0f1014">
   </head>
@@ -15,43 +15,61 @@
     <div class="page-shell">
       <header class="hero">
         <div class="hero-copy">
-          <p class="eyebrow">Sexagenary Slot Calendar</p>
-          <h1>打つべきか、打たないべきか</h1>
+          <p class="eyebrow">四柱推命　／　六十干支</p>
+          <h1>スロット収支カレンダー</h1>
         </div>
 
         <div class="hero-meta">
           <div class="hero-chip">
-            <span class="hero-chip-label">基準日</span>
-            <strong>2026/4/7 = 辛亥</strong>
+            <span class="hero-chip-label">今日</span>
+            <strong id="todayPillar"></strong>
           </div>
           <div class="hero-chip">
             <span class="hero-chip-label">表示期間</span>
             <strong id="rangeChipText">読み込み中...</strong>
           </div>
           <div class="hero-chip">
-            <span class="hero-chip-label">同期状態</span>
+            <span class="hero-chip-label">シート</span>
             <strong id="syncBadgeText">同期未設定</strong>
           </div>
-          <button id="syncNowButton" class="hero-sync-button" type="button">シート最新反映</button>
+          <button id="syncNowButton" class="hero-sync-button" type="button">同期する</button>
           <button id="themeToggleButton" class="hero-theme-button" type="button" aria-label="テーマ切替" title="テーマ切替">🌓</button>
         </div>
+        <nav class="shortcuts" aria-label="ページ内の移動">
+          <a href="#calendar">カレンダー</a>
+          <a href="#record">収支入力</a>
+          <a href="#recentEntriesPanel">履歴</a>
+          <a href="#analysis">干支分析</a>
+        </nav>
       </header>
 
       <main class="page-content">
-        <!-- モバイル専用: カレンダーを見ながら選択日の概要を常に見られるスティッキーバー -->
-        <div id="mobileStickyDetail" class="mobile-sticky-detail" role="status" aria-live="polite" hidden></div>
+        <section class="panel ledger" aria-label="全期間の収支">
+          <div id="balances" class="summary-cards"></div>
+          <details>
+            <summary>集計の内訳</summary>
+            <p id="sources"></p>
+            <p>同じ日の収支は合算します。日付不明の過去実績は累計と干支別の分析に含め、曜日・九星・日付別の集計からは除きます。</p>
+            <button type="button" id="backupButton" class="panel-link-button">元データをJSONで保存</button>
+            <p>取得済みのシート明細・端末の記録・非表示情報・過去実績を含む保管用ファイルです。通常のインポートには履歴のJSONを使ってください。</p>
+            <span id="backupStatus" role="status"></span>
+          </details>
+        </section>
 
         <section class="overview-grid">
           <article class="panel panel-stat">
             <div class="panel-head">
               <div>
-                <p class="panel-kicker" id="summaryKicker">Range</p>
-                <h2 id="summaryTitle">範囲サマリー</h2>
+                <p class="panel-kicker">Monthly</p>
+                <h2>今月の収支</h2>
               </div>
               <button id="exportReportButton" type="button" class="panel-link panel-link-button">月次レポートPNG</button>
             </div>
-            <div id="summaryCards" class="summary-cards"></div>
             <div id="performancePanel" class="performance-panel"></div>
+            <details class="rating-breakdown">
+              <summary id="summaryTitle">評価の分布</summary>
+              <div id="summaryCards" class="summary-cards"></div>
+            </details>
           </article>
 
           <article class="panel panel-upcoming">
@@ -73,7 +91,10 @@
           </article>
         </section>
 
-        <section class="calendar-detail-grid">
+        <!-- モバイル専用: カレンダーを見ながら選択日の概要を常に見られるスティッキーバー -->
+        <div id="mobileStickyDetail" class="mobile-sticky-detail" role="status" aria-live="polite" hidden></div>
+
+        <section id="calendar" class="calendar-detail-grid">
           <article class="panel panel-calendar">
             <div class="panel-head">
               <div>
@@ -128,7 +149,7 @@
           </aside>
         </section>
 
-        <section class="panel panel-form">
+        <section id="record" class="panel panel-form">
           <div class="panel-head">
             <div>
               <p class="panel-kicker">Record Input</p>
@@ -233,7 +254,7 @@
           <div id="recentEntries" class="recent-entries-list"></div>
         </details>
 
-        <details class="panel panel-aggregates collapsible-panel">
+        <details id="analysis" class="panel panel-aggregates collapsible-panel">
           <summary class="collapsible-summary">
             <div>
               <p class="panel-kicker">Stem &amp; Branch</p>
@@ -319,7 +340,7 @@
         syncSecret: "slot-sync-2026-secret"
       };
     </script>
-    <script type="module" src="./app.js?v=20260612b"></script>
+    <script type="module" src="./app.js?v=20260612c"></script>
     <script src="./calendar-kicho-label.js?v=20260416a"></script>
   </body>
 </html>
