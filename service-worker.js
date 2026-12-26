@@ -1,12 +1,13 @@
 // Minimal service worker for the slot kanshi calendar.
 // Only caches local assets; remote fonts and the Sheets sync endpoint bypass cache.
-const CACHE_NAME = "slot-kanshi-v20260612b";
+const CACHE_NAME = "slot-kanshi-v20260612c";
 const CORE_ASSETS = [
   "./",
   "./index.html",
-  "./app.js?v=20260612b",
-  "./styles.css?v=20260612b",
-  "./kanshi-data.js?v=20260612b",
+  "./app.js?v=20260612c",
+  "./ledger.js?v=20260612c",
+  "./styles.css?v=20260612c",
+  "./kanshi-data.js?v=20260612c",
   "./calendar-kicho-label.js?v=20260416a",
   "./manifest.webmanifest"
 ];

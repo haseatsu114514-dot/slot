@@ -118,35 +118,6 @@ a {
   transition: padding 0.2s ease, border-radius 0.2s ease;
 }
 
-.hero.is-compact {
-  padding: 10px 16px;
-}
-
-.hero.is-compact h1 {
-  font-size: clamp(1.1rem, 3.8vw, 1.8rem);
-  margin-top: 2px;
-}
-
-.hero.is-compact .eyebrow,
-.hero.is-compact .hero-chip-label {
-  display: none;
-}
-
-.hero.is-compact .hero-meta {
-  margin-top: 8px;
-}
-
-.hero.is-compact .hero-chip {
-  padding: 4px 9px;
-  font-size: 0.76rem;
-}
-
-@media (min-width: 720px) {
-  .hero.is-compact {
-    padding: 14px 20px;
-  }
-}
-
 @media (min-width: 720px) {
   .hero {
     padding: 28px;
@@ -3250,3 +3221,72 @@ html[data-theme="sepia"] .recent-entries-more {
   border-color: rgba(0, 0, 0, 0.22);
   background: rgba(0, 0, 0, 0.03);
 }
+
+/* 収支と日干支を先に表示し、詳細は必要なときだけ展開する */
+.hero h1 { font-size: clamp(1.35rem, 5vw, 2.4rem); }
+html[data-theme="light"] .hero, html[data-theme="sepia"] .hero {
+  background: linear-gradient(120deg, var(--panel-strong), var(--bg));
+}
+.shortcuts {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-top: 16px;
+}
+.shortcuts a {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  text-decoration: none;
+  color: var(--text);
+  font-weight: 700;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.shortcuts a:first-child, .shortcuts a:hover {
+  background: var(--gold);
+  color: var(--bg);
+}
+[id]:target { scroll-margin-top: 88px; }
+.ledger .summary-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.ledger .summary-card { border-color: var(--line); padding: 14px; }
+.ledger .summary-label { font-size: .88rem; color: var(--text); }
+.ledger .summary-value, .performance-value {
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(1.14rem, 2vw, 1.65rem);
+  overflow-wrap: anywhere;
+}
+.ledger details, .rating-breakdown {
+  margin-top: 12px;
+  font-size: .88rem;
+  color: var(--muted);
+}
+.ledger summary, .rating-breakdown summary {
+  cursor: pointer;
+  padding: 8px 0;
+  font-weight: 700;
+  color: var(--gold-soft);
+}
+.ledger p { line-height: 1.7; margin: 6px 0; }
+.performance-goal { min-width: 0; }
+@media (max-width: 719px) {
+  .page-shell { padding: 10px 10px 88px; }
+  .page-content { gap: 12px; margin-top: 12px; }
+  .hero { padding: 16px 12px; }
+  .hero-meta { gap: 6px; margin-top: 12px; }
+  .hero-chip { font-size: .78rem; padding: 5px 8px; }
+  .hero-chip:nth-child(2) { display: none; }
+  .hero-chip:first-child { width: 100%; border: none; padding: 4px 0; background: transparent; font-size: .94rem; }
+  .shortcuts { grid-template-columns: 1.45fr 1.15fr .75fr 1.1fr; gap: 4px; font-size: .8rem; }
+  .ledger .summary-cards, .performance-panel { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ledger .summary-card, .performance-card { padding: 10px 8px; }
+  .ledger .summary-note, .performance-note { font-size: .75rem; }
+  .performance-goal { grid-column: 1 / -1; }
+  .performance-goal-row { flex-wrap: wrap; }
+  .ledger details { margin-top: 4px; }
+}
+.ledger .is-neutral .summary-value { color: var(--text); }
+.ledger #backupButton { margin-top: 6px; min-height: 42px; }
+.ledger #backupStatus { color: var(--text); }
+.form-fab[hidden] { display: none; }
